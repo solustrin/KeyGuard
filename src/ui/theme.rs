@@ -304,3 +304,55 @@ pub fn hairline_divider(ui: &mut egui::Ui, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0.0, p.divider);
 }
+
+/// Crisp vector checkmark drawn via egui Painter (avoids missing Unicode glyphs in Segoe UI).
+pub fn draw_check_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let x = rect.min.x;
+    let y = rect.min.y;
+    let stroke = Stroke::new(1.8_f32, color);
+    painter.line_segment(
+        [
+            egui::pos2(x + size * 0.16, y + size * 0.54),
+            egui::pos2(x + size * 0.42, y + size * 0.78),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(x + size * 0.42, y + size * 0.78),
+            egui::pos2(x + size * 0.86, y + size * 0.24),
+        ],
+        stroke,
+    );
+}
+
+/// Quiet circular '?' button that shows a clean plain-English explanation on hover.
+pub fn help_tip(ui: &mut egui::Ui, p: &Palette, tip: &str) {
+    let size = 17.0_f32;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let hovered = resp.hovered();
+    let stroke_col = if hovered { p.text_secondary } else { p.text_muted };
+    let fill_col = if hovered { p.surface_hover } else { Color32::TRANSPARENT };
+
+    let painter = ui.painter();
+    painter.circle(
+        rect.center(),
+        size * 0.46,
+        fill_col,
+        Stroke::new(1.0_f32, stroke_col),
+    );
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(11.0),
+        stroke_col,
+    );
+
+    resp.on_hover_ui(|ui| {
+        ui.set_max_width(270.0);
+        ui.label(egui::RichText::new(tip).size(12.0).color(p.text));
+    });
+}

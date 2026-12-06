@@ -683,7 +683,11 @@ pub fn evaluate_process(
         score = 18;
     }
 
-    let final_score = score.clamp(0, 100) as u32;
+    let final_score = if is_trusted_by_user {
+        0
+    } else {
+        score.clamp(0, 100) as u32
+    };
     let risk_level = if is_trusted_by_user {
         RiskLevel::Safe
     } else {
@@ -751,6 +755,7 @@ fn evaluate_persistence_item(
             risk_level: RiskLevel::Safe,
             evidence: Vec::new(),
             summary: "Trusted by user allowlist.".to_string(),
+            is_trusted_by_user: true,
         };
     }
 
@@ -890,6 +895,7 @@ fn evaluate_persistence_item(
         risk_level,
         evidence,
         summary,
+        is_trusted_by_user: false,
     }
 }
 

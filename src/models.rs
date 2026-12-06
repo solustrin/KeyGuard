@@ -197,6 +197,8 @@ pub struct PersistenceEntry {
     pub risk_level: RiskLevel,
     pub evidence: Vec<Evidence>,
     pub summary: String,
+    #[serde(default)]
+    pub is_trusted_by_user: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +265,27 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
+    pub fn process_attention_count(&self) -> usize {
+        self.processes
+            .iter()
+            .filter(|x| !x.is_trusted_by_user && x.risk_level >= RiskLevel::Medium)
+            .count()
+    }
+
+    pub fn audit_attention_count(&self) -> usize {
+        let d = self
+            .drivers
+            .iter()
+            .filter(|x| x.risk_level >= RiskLevel::Medium)
+            .count();
+        let r = self
+            .persistence
+            .iter()
+            .filter(|x| !x.is_trusted_by_user && x.risk_level >= RiskLevel::Medium)
+            .count();
+        d + r
+    }
+
     pub fn threat_count(&self) -> usize {
         let p = self
             .processes
@@ -277,7 +300,7 @@ impl ScanReport {
         let r = self
             .persistence
             .iter()
-            .filter(|x| x.risk_level >= RiskLevel::High)
+            .filter(|x| !x.is_trusted_by_user && x.risk_level >= RiskLevel::High)
             .count();
         p + d + r
     }
@@ -296,7 +319,7 @@ impl ScanReport {
         let r = self
             .persistence
             .iter()
-            .filter(|x| x.risk_level == RiskLevel::Medium)
+            .filter(|x| !x.is_trusted_by_user && x.risk_level == RiskLevel::Medium)
             .count();
         p + d + r
     }
@@ -318,6 +341,7 @@ impl ScanReport {
         let r = self
             .persistence
             .iter()
+            .filter(|x| !x.is_trusted_by_user)
             .map(|x| x.risk_level)
             .max()
             .unwrap_or(RiskLevel::Safe);

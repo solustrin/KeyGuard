@@ -10,8 +10,8 @@ use crate::models::{
     ScanProgress, ScanReport,
 };
 use crate::ui::theme::{
-    apply_theme, draw_keyguard_logo, draw_shield_mark, hairline_divider, install_windows_fonts,
-    list_frame, panel_frame, status_dot_label, Palette,
+    apply_theme, draw_check_icon, draw_keyguard_logo, draw_shield_mark, hairline_divider,
+    help_tip, install_windows_fonts, list_frame, panel_frame, status_dot_label, Palette,
 };
 use crate::win32::process::terminate_process_by_pid;
 use egui::{
@@ -171,11 +171,12 @@ impl KeyGuardApp {
         self.probing = true;
         let (tx, rx) = mpsc::channel();
         self.probe_rx = Some(rx);
+        let al = self.allowlist.read().clone();
 
         std::thread::Builder::new()
             .name("keyguard-hook-probe".to_string())
             .spawn(move || {
-                let res = run_active_hook_probe();
+                let res = run_active_hook_probe(&al);
                 let _ = tx.send(res);
                 ctx.request_repaint();
             })
@@ -241,6 +242,16 @@ impl KeyGuardApp {
                 if al.is_trusted(&p.path, &p.blake3_hash) {
                     p.is_trusted_by_user = true;
                     p.risk_level = RiskLevel::Safe;
+                    p.risk_score = 0;
+                    p.summary = "Marked as trusted in your allowlist.".to_string();
+                }
+            }
+            for e in &mut rep.persistence {
+                if al.is_trusted(&e.target_path, "") {
+                    e.is_trusted_by_user = true;
+                    e.risk_level = RiskLevel::Safe;
+                    e.risk_score = 0;
+                    e.summary = "Trusted by user allowlist.".to_string();
                 }
             }
         }
@@ -299,11 +310,16 @@ impl eframe::App for KeyGuardApp {
 
                 ui.add_space(22.0);
 
-                // Navigation links
-                let attention_cnt = self
+                // Navigation links — each badge shows only its own section's count (hidden when 0)
+                let proc_cnt = self
                     .report
                     .as_ref()
-                    .map(|r| r.threat_count() + r.warning_count())
+                    .map(|r| r.process_attention_count())
+                    .unwrap_or(0);
+                let audit_cnt = self
+                    .report
+                    .as_ref()
+                    .map(|r| r.audit_attention_count())
                     .unwrap_or(0);
                 let live_cnt = self
                     .live_alerts
@@ -319,12 +335,12 @@ impl eframe::App for KeyGuardApp {
                     &p,
                     "Processes",
                     self.tab == NavTab::Processes,
-                    attention_cnt,
+                    proc_cnt,
                     || {
                         self.tab = NavTab::Processes;
                     },
                 );
-                sidebar_item(ui, &p, "System Audit", self.tab == NavTab::Audit, 0, || {
+                sidebar_item(ui, &p, "System Audit", self.tab == NavTab::Audit, audit_cnt, || {
                     self.tab = NavTab::Audit;
                 });
                 sidebar_item(
@@ -379,6 +395,11 @@ impl eframe::App for KeyGuardApp {
                                     if live_on { "Live Shield" } else { "Shield Paused" },
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    help_tip(
+                                        ui,
+                                        &p,
+                                        "Watches in the background for newly launched suspicious processes, new startup entries, and keyboard driver changes.",
+                                    );
                                     ui.label(
                                         RichText::new(if live_on { "On" } else { "Off" })
                                             .size(11.5)
@@ -438,6 +459,7 @@ impl KeyGuardApp {
         let mut clicked_probe = false;
         let mut open_pid: Option<u32> = None;
         let mut open_processes_tab = false;
+        let mut open_audit_section: Option<AuditSection> = None;
 
         centered_page(ui, 940.0, |ui| {
             // 1. Calm Status Header Panel
@@ -516,6 +538,11 @@ impl KeyGuardApp {
                     });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        help_tip(
+                            ui,
+                            p,
+                            "Deep Scan checks all running processes, loaded DLLs, digital signatures, startup items, kernel drivers, AND private memory regions for hidden injected code.",
+                        );
                         let primary = Button::new(
                             RichText::new(if self.scanning { "Scanning..." } else { "Deep Scan" })
                                 .size(13.0)
@@ -524,19 +551,25 @@ impl KeyGuardApp {
                         .fill(if self.scanning { p.text_muted } else { p.accent })
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(7))
-                        .min_size(Vec2::new(104.0, 34.0));
+                        .min_size(Vec2::new(100.0, 34.0));
 
                         if ui.add_enabled(!self.scanning, primary).clicked() {
                             clicked_full = true;
                         }
 
+                        ui.add_space(4.0);
+                        help_tip(
+                            ui,
+                            p,
+                            "Quick Scan inspects running processes, scripts, DLLs, digital signatures, startup items, and kernel filters in a couple of seconds (skips private memory scan).",
+                        );
                         let secondary = Button::new(
                             RichText::new("Quick Scan").size(12.5).color(p.text),
                         )
                         .fill(p.surface)
                         .stroke(Stroke::new(1.0_f32, p.divider))
                         .corner_radius(CornerRadius::same(7))
-                        .min_size(Vec2::new(90.0, 34.0));
+                        .min_size(Vec2::new(88.0, 34.0));
 
                         if ui.add_enabled(!self.scanning, secondary).clicked() {
                             clicked_quick = true;
@@ -573,7 +606,7 @@ impl KeyGuardApp {
                     let pers_issues = rep
                         .persistence
                         .iter()
-                        .filter(|e| e.risk_level >= RiskLevel::Medium)
+                        .filter(|e| !e.is_trusted_by_user && e.risk_level >= RiskLevel::Medium)
                         .count();
                     let probe_label = self
                         .hook_probe
@@ -622,22 +655,29 @@ impl KeyGuardApp {
                             ui.label(RichText::new("Active Hook Probe").size(11.5).color(p.text_muted));
                             ui.add_space(2.0);
                             ui.label(RichText::new(probe_label).size(15.0).strong().color(p.text));
-                            if ui
-                                .add_enabled(
-                                    !self.probing,
-                                    Button::new(
-                                        RichText::new(if self.probing { "Probing..." } else { "Run probe →" })
-                                            .size(11.5)
-                                            .color(p.accent),
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        !self.probing,
+                                        Button::new(
+                                            RichText::new(if self.probing { "Probing..." } else { "Run probe →" })
+                                                .size(11.5)
+                                                .color(p.accent),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE)
+                                        .min_size(Vec2::ZERO),
                                     )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE)
-                                    .min_size(Vec2::ZERO),
-                                )
-                                .clicked()
-                            {
-                                clicked_probe = true;
-                            }
+                                    .clicked()
+                                {
+                                    clicked_probe = true;
+                                }
+                                help_tip(
+                                    ui,
+                                    p,
+                                    "Sends harmless invisible key events (VK_NONAME) across 3 short rounds to measure keyboard hook latency and check if any hidden app reacts to keystrokes. Never types into your apps.",
+                                );
+                            });
                         });
                     });
 
@@ -654,8 +694,8 @@ impl KeyGuardApp {
 
             ui.add_space(18.0);
 
-            // 2. Actionable items OR calm checklist
-            let attention: Vec<ProcessFinding> = self
+            // 2. Actionable items (processes + startup entries + kernel drivers) OR calm checklist
+            let attention_procs: Vec<ProcessFinding> = self
                 .report
                 .as_ref()
                 .map(|r| {
@@ -667,11 +707,41 @@ impl KeyGuardApp {
                 })
                 .unwrap_or_default();
 
-            if !attention.is_empty() {
+            let attention_persistence: Vec<_> = self
+                .report
+                .as_ref()
+                .map(|r| {
+                    r.persistence
+                        .iter()
+                        .filter(|e| !e.is_trusted_by_user && e.risk_level >= RiskLevel::Medium)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let attention_drivers: Vec<_> = self
+                .report
+                .as_ref()
+                .map(|r| {
+                    r.drivers
+                        .iter()
+                        .filter(|d| d.risk_level >= RiskLevel::Medium)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let has_any_attention = !attention_procs.is_empty()
+                || !attention_persistence.is_empty()
+                || !attention_drivers.is_empty();
+
+            if has_any_attention {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Needs attention").size(14.0).strong().color(p.text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.link(RichText::new("View all processes").size(12.0).color(p.accent)).clicked() {
+                        if !attention_procs.is_empty()
+                            && ui.link(RichText::new("View processes").size(12.0).color(p.accent)).clicked()
+                        {
                             open_processes_tab = true;
                         }
                     });
@@ -680,12 +750,78 @@ impl KeyGuardApp {
 
                 list_frame(p).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    for (idx, item) in attention.iter().take(10).enumerate() {
-                        if idx > 0 {
+                    let mut row_idx = 0usize;
+
+                    for item in attention_procs.iter().take(8) {
+                        if row_idx > 0 {
                             hairline_divider(ui, p);
                         }
+                        row_idx += 1;
                         if process_row(ui, p, item, false) {
                             open_pid = Some(item.pid);
+                        }
+                    }
+
+                    for entry in attention_persistence.iter().take(6) {
+                        if row_idx > 0 {
+                            hairline_divider(ui, p);
+                        }
+                        row_idx += 1;
+                        let resp = Frame::new()
+                            .inner_margin(Margin::symmetric(16, 11))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(&entry.name).size(13.5).strong().color(p.text));
+                                            ui.label(RichText::new("Startup / Task").size(11.5).color(p.text_muted));
+                                            ui.label(RichText::new(&entry.location).size(11.5).color(p.text_secondary));
+                                        });
+                                        ui.label(RichText::new(&entry.summary).size(12.0).color(p.text_secondary));
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(RichText::new("Review →").size(12.0).color(p.accent));
+                                        ui.add_space(8.0);
+                                        status_dot_label(ui, p.risk_color(entry.risk_level), entry.risk_level.label());
+                                    });
+                                });
+                            })
+                            .response
+                            .interact(Sense::click());
+                        if resp.clicked() {
+                            open_audit_section = Some(AuditSection::Persistence);
+                        }
+                    }
+
+                    for drv in attention_drivers.iter().take(6) {
+                        if row_idx > 0 {
+                            hairline_divider(ui, p);
+                        }
+                        row_idx += 1;
+                        let resp = Frame::new()
+                            .inner_margin(Margin::symmetric(16, 11))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(&drv.name).size(13.5).strong().color(p.text));
+                                            ui.label(RichText::new("Kernel Driver").size(11.5).color(p.text_muted));
+                                        });
+                                        ui.label(RichText::new(&drv.reason).size(12.0).color(p.text_secondary));
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(RichText::new("Inspect →").size(12.0).color(p.accent));
+                                        ui.add_space(8.0);
+                                        status_dot_label(ui, p.risk_color(drv.risk_level), drv.risk_level.label());
+                                    });
+                                });
+                            })
+                            .response
+                            .interact(Sense::click());
+                        if resp.clicked() {
+                            open_audit_section = Some(AuditSection::Drivers);
                         }
                     }
                 });
@@ -707,8 +843,9 @@ impl KeyGuardApp {
                     ui.columns(2, |cols| {
                         for (i, (head, desc)) in checks.iter().enumerate() {
                             let col = &mut cols[i % 2];
-                            col.horizontal(|ui| {
-                                ui.label(RichText::new("✓").size(12.5).color(p.safe));
+                            col.horizontal_top(|ui| {
+                                ui.add_space(1.0);
+                                draw_check_icon(ui, 14.0, p.safe);
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(*head).size(13.0).strong().color(p.text));
                                     ui.label(RichText::new(*desc).size(12.0).color(p.text_secondary));
@@ -732,6 +869,9 @@ impl KeyGuardApp {
             self.selected_pid = Some(pid);
             self.tab = NavTab::Processes;
             self.process_filter = ProcessFilter::Attention;
+        } else if let Some(sec) = open_audit_section {
+            self.tab = NavTab::Audit;
+            self.audit_section = sec;
         } else if open_processes_tab {
             self.tab = NavTab::Processes;
         }
@@ -754,6 +894,11 @@ impl KeyGuardApp {
             });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                help_tip(
+                    ui,
+                    p,
+                    "Exports a readable Markdown summary of this scan to %LOCALAPPDATA%\\KeyGuard\\reports and opens the folder.",
+                );
                 if let Some(rep) = self.report.clone() {
                     if ui.button("Export Report").clicked() {
                         match export_report_markdown(&rep) {
@@ -765,6 +910,11 @@ impl KeyGuardApp {
                         }
                     }
                 }
+                help_tip(
+                    ui,
+                    p,
+                    "Re-runs a full deep scan to refresh running processes, loaded DLLs, memory, and startup entries.",
+                );
                 if ui.add_enabled(!self.scanning, Button::new("Rescan")).clicked() {
                     self.start_scan(true, ctx.clone());
                 }
@@ -942,8 +1092,22 @@ impl KeyGuardApp {
                             reason: item.summary.clone(),
                         });
                     }
+                    if !item.path.is_empty() {
+                        help_tip(
+                            ui,
+                            p,
+                            "Stops the process and moves its file into KeyGuard's locked Quarantine Vault so it cannot run. You can restore it anytime from Live Shield.",
+                        );
+                    }
                     if !item.is_trusted_by_user && ui.button("Trust").clicked() {
                         self.trust_process(&item.path, &item.blake3_hash);
+                    }
+                    if !item.is_trusted_by_user {
+                        help_tip(
+                            ui,
+                            p,
+                            "Marks this app as safe in your local allowlist so KeyGuard won't flag it in future scans or probes.",
+                        );
                     }
                     if !item.path.is_empty() && ui.button("Open Folder").clicked() {
                         if let Err(e) = open_in_explorer(&item.path) {
@@ -1070,6 +1234,7 @@ impl KeyGuardApp {
         let mut trigger_probe = false;
         let mut rescan_after_disable = false;
         let mut pending_notice: Option<(String, bool)> = None;
+        let mut trust_target_path: Option<String> = None;
 
         centered_page(ui, 940.0, |ui| {
             ui.horizontal(|ui| {
@@ -1154,13 +1319,18 @@ impl KeyGuardApp {
                                         ui.label(RichText::new(&entry.name).strong().color(p.text));
                                         ui.label(RichText::new(&entry.location).size(11.5).color(p.text_muted));
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if entry.risk_level >= RiskLevel::Medium && ui.small_button("Disable").clicked() {
-                                                match disable_persistence_entry(entry) {
-                                                    Ok(msg) => {
-                                                        pending_notice = Some((msg, false));
-                                                        rescan_after_disable = true;
+                                            if !entry.is_trusted_by_user && entry.risk_level >= RiskLevel::Medium {
+                                                if ui.small_button("Disable").clicked() {
+                                                    match disable_persistence_entry(entry) {
+                                                        Ok(msg) => {
+                                                            pending_notice = Some((msg, false));
+                                                            rescan_after_disable = true;
+                                                        }
+                                                        Err(e) => pending_notice = Some((e, true)),
                                                     }
-                                                    Err(e) => pending_notice = Some((e, true)),
+                                                }
+                                                if !entry.target_path.is_empty() && ui.small_button("Trust").clicked() {
+                                                    trust_target_path = Some(entry.target_path.clone());
                                                 }
                                             }
                                             if !entry.target_path.is_empty() && ui.small_button("Locate").clicked() {
@@ -1189,6 +1359,11 @@ impl KeyGuardApp {
                                 );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                help_tip(
+                                    ui,
+                                    p,
+                                    "Runs 3 short alternating quiet/burst rounds using harmless invisible key events (VK_NONAME). Measures hook latency and checks if any hidden process repeatedly writes to disk or spikes CPU in sync with keystrokes.",
+                                );
                                 let btn = Button::new(
                                     RichText::new(if self.probing { "Running..." } else { "Run Probe" })
                                         .color(Color32::WHITE),
@@ -1301,6 +1476,9 @@ impl KeyGuardApp {
 
         if trigger_probe {
             self.start_hook_probe(ctx.clone());
+        }
+        if let Some(tp) = trust_target_path {
+            self.trust_process(&tp, "");
         }
         if let Some((m, err)) = pending_notice {
             self.set_notice(m, err);

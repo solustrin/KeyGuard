@@ -1,8 +1,9 @@
 use crate::detector::pe_analyzer::analyze_pe_imports_quick;
-use crate::models::{HookProbeResult, HookProbeSuspect, RiskLevel};
+use crate::models::{AllowlistConfig, HookProbeResult, HookProbeSuspect, RiskLevel};
 use crate::win32::process::{enumerate_processes, sample_all_process_activity};
 use crate::win32::signature::verify_file_signature;
 use crate::win32::{current_timestamp, is_windows_system_dir};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -12,7 +13,21 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 /// low-level keyboard hook chain without typing text or triggering application hotkeys.
 const VK_NONAME: u16 = 0xFC;
 
-pub fn run_active_hook_probe() -> HookProbeResult {
+const ROUNDS: usize = 3;
+const EVENTS_PER_ROUND: u32 = 25;
+
+#[derive(Default)]
+struct RoundStats {
+    quiet_cpu_ms: f64,
+    burst_cpu_ms: f64,
+    quiet_io_ops: u64,
+    burst_io_ops: u64,
+    burst_io_bytes: u64,
+    correlated_io_rounds: usize,
+    correlated_cpu_rounds: usize,
+}
+
+pub fn run_active_hook_probe(allowlist: &AllowlistConfig) -> HookProbeResult {
     let self_pid = std::process::id();
     let procs = enumerate_processes(false);
     let pids: Vec<u32> = procs
@@ -21,31 +36,65 @@ pub fn run_active_hook_probe() -> HookProbeResult {
         .map(|p| p.pid)
         .collect();
 
-    // Phase 1: Quiet baseline measurement (300ms with no synthetic keystrokes)
-    let base_start = sample_all_process_activity(&pids);
-    std::thread::sleep(Duration::from_millis(300));
-    let base_end = sample_all_process_activity(&pids);
+    let mut per_pid: HashMap<u32, RoundStats> = HashMap::with_capacity(pids.len());
+    let mut latencies_us: Vec<f64> = Vec::with_capacity((ROUNDS as u32 * EVENTS_PER_ROUND) as usize);
+    let mut total_received: u32 = 0;
 
-    // Phase 2: Synthetic benign keystroke burst (50 down/up pairs = 100 hook events)
-    let burst_start = sample_all_process_activity(&pids);
-    let events_to_send: u32 = 50;
-    let mut latencies_us: Vec<f64> = Vec::with_capacity(events_to_send as usize);
-    let mut received: u32 = 0;
+    // Run 3 interleaved Quiet -> Burst rounds so random background app timers (Chrome/Discord/etc.)
+    // do not coincide with the probe and cause false positives, while a real hook/keylogger reacts
+    // consistently across multiple bursts.
+    for _ in 0..ROUNDS {
+        // Quiet window (~180 ms)
+        let q0 = sample_all_process_activity(&pids);
+        std::thread::sleep(Duration::from_millis(180));
+        let q1 = sample_all_process_activity(&pids);
 
-    for _ in 0..events_to_send {
-        let t0 = Instant::now();
-        let sent = send_benign_key_pair();
-        let elapsed_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
-        if sent == 2 {
-            received += 1;
-            latencies_us.push(elapsed_us);
+        // Synthetic keystroke burst (~180 ms: 25 down/up pairs spaced 5 ms apart + 45 ms settle)
+        let b0 = sample_all_process_activity(&pids);
+        for _ in 0..EVENTS_PER_ROUND {
+            let t0 = Instant::now();
+            let sent = send_benign_key_pair();
+            let elapsed_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
+            if sent == 2 {
+                total_received += 1;
+                latencies_us.push(elapsed_us);
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(45));
+        let b1 = sample_all_process_activity(&pids);
+
+        for &pid in &pids {
+            let (Some(sq0), Some(sq1), Some(sb0), Some(sb1)) =
+                (q0.get(&pid), q1.get(&pid), b0.get(&pid), b1.get(&pid))
+            else {
+                continue;
+            };
+
+            let q_cpu = sq1.cpu_time_100ns.saturating_sub(sq0.cpu_time_100ns) as f64 / 10_000.0;
+            let b_cpu = sb1.cpu_time_100ns.saturating_sub(sb0.cpu_time_100ns) as f64 / 10_000.0;
+            let q_ops = sq1.io_write_ops.saturating_sub(sq0.io_write_ops);
+            let b_ops = sb1.io_write_ops.saturating_sub(sb0.io_write_ops);
+            let b_bytes = sb1.io_write_bytes.saturating_sub(sb0.io_write_bytes);
+
+            let entry = per_pid.entry(pid).or_default();
+            entry.quiet_cpu_ms += q_cpu;
+            entry.burst_cpu_ms += b_cpu;
+            entry.quiet_io_ops += q_ops;
+            entry.burst_io_ops += b_ops;
+            entry.burst_io_bytes += b_bytes;
+
+            // Did this process write significantly more during the burst than during the adjacent quiet window?
+            if b_ops >= 6 && b_ops > q_ops.saturating_mul(3).saturating_add(4) {
+                entry.correlated_io_rounds += 1;
+            }
+            if b_cpu >= 12.0 && b_cpu > (q_cpu * 3.0 + 8.0) {
+                entry.correlated_cpu_rounds += 1;
+            }
+        }
     }
 
-    // Small settle delay for buffered disk writes in hook listeners
-    std::thread::sleep(Duration::from_millis(50));
-    let burst_end = sample_all_process_activity(&pids);
+    let total_sent = ROUNDS as u32 * EVENTS_PER_ROUND;
 
     // Compute latency statistics
     latencies_us.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -62,12 +111,12 @@ pub fn run_active_hook_probe() -> HookProbeResult {
     };
     let max_latency_us = latencies_us.last().copied().unwrap_or(0.0);
 
-    // A normal SendInput without heavy synchronous WH_KEYBOARD_LL hooks completes in ~40-400 us.
-    // Sustained p95 > 1800 us or max > 8000 us indicates synchronous external hook overhead.
-    let latency_anomaly = p95_latency_us > 1800.0 || max_latency_us > 10_000.0;
+    // Sustained p95 > 2500 us indicates heavy synchronous hook overhead across the chain
+    let latency_anomaly = p95_latency_us > 2500.0;
 
-    // Phase 3: Correlate CPU & disk write spikes against baseline for non-Microsoft processes
     let mut suspects = Vec::new();
+    let mut has_unsigned_suspect = false;
+
     for proc_info in &procs {
         if proc_info.pid == self_pid || proc_info.path.is_empty() {
             continue;
@@ -75,26 +124,21 @@ pub fn run_active_hook_probe() -> HookProbeResult {
         if is_windows_system_dir(&proc_info.path) {
             continue;
         }
+        if allowlist.is_trusted(&proc_info.path, "") {
+            continue;
+        }
 
-        let (Some(b0), Some(b1), Some(s0), Some(s1)) = (
-            base_start.get(&proc_info.pid),
-            base_end.get(&proc_info.pid),
-            burst_start.get(&proc_info.pid),
-            burst_end.get(&proc_info.pid),
-        ) else {
+        let Some(stats) = per_pid.get(&proc_info.pid) else {
             continue;
         };
 
-        let base_cpu_ms = b1.cpu_time_100ns.saturating_sub(b0.cpu_time_100ns) as f64 / 10_000.0;
-        let burst_cpu_ms = s1.cpu_time_100ns.saturating_sub(s0.cpu_time_100ns) as f64 / 10_000.0;
-        let base_io_ops = b1.io_write_ops.saturating_sub(b0.io_write_ops);
-        let burst_io_ops = s1.io_write_ops.saturating_sub(s0.io_write_ops);
-        let burst_io_bytes = s1.io_write_bytes.saturating_sub(s0.io_write_bytes);
+        // Require correlation across at least 2 of 3 independent rounds to eliminate random background noise
+        let multi_io = stats.correlated_io_rounds >= 2
+            && stats.burst_io_ops > stats.quiet_io_ops.saturating_mul(2).saturating_add(10);
+        let multi_cpu = stats.correlated_cpu_rounds >= 2
+            && stats.burst_cpu_ms > (stats.quiet_cpu_ms * 2.5 + 18.0);
 
-        let io_spike = burst_io_ops >= 8 && burst_io_ops > base_io_ops.saturating_mul(3).saturating_add(5);
-        let cpu_spike = burst_cpu_ms >= 15.0 && burst_cpu_ms > (base_cpu_ms * 3.5 + 8.0);
-
-        if !io_spike && !cpu_spike {
+        if !multi_io && !multi_cpu {
             continue;
         }
 
@@ -106,51 +150,66 @@ pub fn run_active_hook_probe() -> HookProbeResult {
         let keylog_apis = analyze_pe_imports_quick(&proc_info.path);
         let has_keylog_apis = !keylog_apis.is_empty();
 
-        // Only flag processes that either have keylogging APIs OR are unsigned with correlated I/O writes
-        if has_keylog_apis || (!sig.is_valid() && io_spike) {
-            let mut reasons = Vec::new();
-            if io_spike {
-                reasons.push(format!(
-                    "Disk write burst during keystroke probe ({} write ops / {} bytes vs {} baseline ops)",
-                    burst_io_ops, burst_io_bytes, base_io_ops
-                ));
+        if sig.is_valid() {
+            // For validly signed third-party apps (e.g. Razer Synapse, Logitech, Discord, macro tools),
+            // only surface if they react with synchronized disk writes on ALL 3 rounds AND import hook APIs.
+            if !(has_keylog_apis && stats.correlated_io_rounds == ROUNDS) {
+                continue;
             }
-            if cpu_spike {
-                reasons.push(format!(
-                    "CPU spike correlated with keystrokes ({:.1} ms vs {:.1} ms baseline)",
-                    burst_cpu_ms, base_cpu_ms
-                ));
+        } else {
+            // Unsigned process reacting across >= 2/3 rounds with disk writes or keylogging APIs
+            if !has_keylog_apis && !multi_io {
+                continue;
             }
-            if has_keylog_apis {
-                reasons.push(format!("Imports {}", keylog_apis.join(", ")));
-            }
-
-            suspects.push(HookProbeSuspect {
-                pid: proc_info.pid,
-                name: proc_info.name.clone(),
-                path: proc_info.path.clone(),
-                cpu_delta_ms: burst_cpu_ms,
-                io_write_bytes_delta: burst_io_bytes,
-                io_write_ops_delta: burst_io_ops,
-                has_keylog_apis,
-                reason: reasons.join(" • "),
-            });
+            has_unsigned_suspect = true;
         }
+
+        let mut reasons = Vec::new();
+        if multi_io {
+            reasons.push(format!(
+                "Repeated disk writes during {}/{} keystroke bursts ({} write ops / {} bytes vs {} quiet ops)",
+                stats.correlated_io_rounds,
+                ROUNDS,
+                stats.burst_io_ops,
+                stats.burst_io_bytes,
+                stats.quiet_io_ops
+            ));
+        }
+        if multi_cpu {
+            reasons.push(format!(
+                "Repeated CPU spikes during {}/{} bursts ({:.1} ms vs {:.1} ms quiet)",
+                stats.correlated_cpu_rounds, ROUNDS, stats.burst_cpu_ms, stats.quiet_cpu_ms
+            ));
+        }
+        if has_keylog_apis {
+            reasons.push(format!("Imports {}", keylog_apis.join(", ")));
+        }
+
+        suspects.push(HookProbeSuspect {
+            pid: proc_info.pid,
+            name: proc_info.name.clone(),
+            path: proc_info.path.clone(),
+            cpu_delta_ms: stats.burst_cpu_ms,
+            io_write_bytes_delta: stats.burst_io_bytes,
+            io_write_ops_delta: stats.burst_io_ops,
+            has_keylog_apis,
+            reason: reasons.join(" · "),
+        });
     }
 
-    let (risk_level, verdict) = if suspects.iter().any(|s| s.has_keylog_apis) {
+    let (risk_level, verdict) = if has_unsigned_suspect {
         (
             RiskLevel::Critical,
             format!(
-                "Behavioral correlation detected {} keylogging-capable process(es) reacting synchronously to synthetic keystrokes.",
+                "Detected {} unsigned process(es) reacting repeatedly across keystroke probe bursts.",
                 suspects.len()
             ),
         )
     } else if !suspects.is_empty() {
         (
-            RiskLevel::High,
+            RiskLevel::Medium,
             format!(
-                "Detected {} unsigned process(es) writing to disk synchronously during the synthetic keystroke probe.",
+                "Detected {} signed background app(s) reacting consistently to keystrokes (could be a macro, gaming, or hotkey tool).",
                 suspects.len()
             ),
         )
@@ -158,7 +217,7 @@ pub fn run_active_hook_probe() -> HookProbeResult {
         (
             RiskLevel::Medium,
             format!(
-                "Elevated keyboard dispatch latency detected (p95: {:.0} µs, max: {:.0} µs). An external low-level hook (such as a macro utility, overlay, or hook listener) may be active.",
+                "Elevated keyboard hook latency (p95: {:.0} µs, max: {:.0} µs). An external low-level hook (macro tool, overlay, or hook listener) may be active.",
                 p95_latency_us, max_latency_us
             ),
         )
@@ -166,16 +225,16 @@ pub fn run_active_hook_probe() -> HookProbeResult {
         (
             RiskLevel::Safe,
             format!(
-                "Keyboard input pipeline looks clean (avg {:.0} µs, p95 {:.0} µs). No unauthorized processes reacted to synthetic keystrokes.",
-                avg_latency_us, p95_latency_us
+                "Keyboard input pipeline looks clean across {} rounds (avg {:.0} µs, p95 {:.0} µs). No unauthorized processes reacted to keystrokes.",
+                ROUNDS, avg_latency_us, p95_latency_us
             ),
         )
     };
 
     HookProbeResult {
         timestamp: current_timestamp(),
-        probe_events_sent: events_to_send,
-        probe_events_received: received,
+        probe_events_sent: total_sent,
+        probe_events_received: total_received,
         avg_latency_us,
         p95_latency_us,
         max_latency_us,

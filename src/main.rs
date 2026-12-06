@@ -109,7 +109,7 @@ fn run_cli_mode(args: &[String]) {
     }
 
     if args.iter().any(|a| a == "--probe") {
-        let hp = run_active_hook_probe();
+        let hp = run_active_hook_probe(&allowlist);
         println!(
             "=== Active Hook Probe: {} (avg {:.0}us, p95 {:.0}us, max {:.0}us, suspects {}) ===",
             hp.risk_level.label(),
