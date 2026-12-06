@@ -181,6 +181,75 @@ pub fn status_dot_label(ui: &mut egui::Ui, color: Color32, text: &str) {
     });
 }
 
+/// Draws the tactile KeyGuard keycap + shield + keyhole brand mark.
+pub fn draw_keyguard_logo(ui: &mut egui::Ui, size: f32, keyhole_color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let s = size / 256.0;
+    let ox = rect.min.x;
+    let oy = rect.min.y;
+
+    // Outer matte keycap base
+    let outer = egui::Rect::from_min_size(egui::pos2(ox + 10.0 * s, oy + 10.0 * s), egui::vec2(236.0 * s, 236.0 * s));
+    painter.rect(
+        outer,
+        CornerRadius::same((48.0 * s).round() as u8),
+        Color32::from_rgb(24, 24, 28),
+        Stroke::new((3.0 * s).max(1.0), Color32::from_rgb(46, 46, 54)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Inner PBT keycap top dish
+    let inner = egui::Rect::from_min_size(egui::pos2(ox + 30.0 * s, oy + 23.0 * s), egui::vec2(196.0 * s, 192.0 * s));
+    painter.rect(
+        inner,
+        CornerRadius::same((34.0 * s).round() as u8),
+        Color32::from_rgb(35, 35, 40),
+        Stroke::new((2.0 * s).max(1.0), Color32::from_rgb(53, 53, 62)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Subtle homing ridge
+    if size >= 28.0 {
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(ox + 110.0 * s, oy + 196.0 * s),
+            egui::vec2(36.0 * s, (5.0 * s).max(1.2)),
+        );
+        painter.rect_filled(bar, CornerRadius::same(2), Color32::from_rgb(66, 66, 76));
+    }
+
+    // Minimal geometric shield outline
+    let shield_pts = vec![
+        egui::pos2(ox + 128.0 * s, oy + 52.0 * s),
+        egui::pos2(ox + 178.0 * s, oy + 71.0 * s),
+        egui::pos2(ox + 176.0 * s, oy + 124.0 * s),
+        egui::pos2(ox + 162.0 * s, oy + 156.0 * s),
+        egui::pos2(ox + 128.0 * s, oy + 178.0 * s),
+        egui::pos2(ox + 94.0 * s, oy + 156.0 * s),
+        egui::pos2(ox + 80.0 * s, oy + 124.0 * s),
+        egui::pos2(ox + 78.0 * s, oy + 71.0 * s),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        shield_pts,
+        Color32::TRANSPARENT,
+        Stroke::new((12.0 * s).max(1.6), Color32::from_rgb(236, 236, 240)),
+    ));
+
+    // Keyhole circle + stem
+    painter.circle_filled(
+        egui::pos2(ox + 128.0 * s, oy + 107.0 * s),
+        (12.0 * s).max(2.0),
+        keyhole_color,
+    );
+    let stem = vec![
+        egui::pos2(ox + 122.0 * s, oy + 114.0 * s),
+        egui::pos2(ox + 134.0 * s, oy + 114.0 * s),
+        egui::pos2(ox + 137.0 * s, oy + 145.0 * s),
+        egui::pos2(ox + 119.0 * s, oy + 145.0 * s),
+    ];
+    painter.add(egui::Shape::convex_polygon(stem, keyhole_color, Stroke::NONE));
+}
+
 /// Clean minimalist shield mark drawn with crisp thin geometry.
 pub fn draw_shield_mark(ui: &mut egui::Ui, size: f32, color: Color32, bg: Color32, ok: Option<bool>) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());

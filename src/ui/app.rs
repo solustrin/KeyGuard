@@ -10,8 +10,8 @@ use crate::models::{
     ScanProgress, ScanReport,
 };
 use crate::ui::theme::{
-    apply_theme, draw_shield_mark, hairline_divider, install_windows_fonts, list_frame,
-    panel_frame, status_dot_label, Palette,
+    apply_theme, draw_keyguard_logo, draw_shield_mark, hairline_divider, install_windows_fonts,
+    list_frame, panel_frame, status_dot_label, Palette,
 };
 use crate::win32::process::terminate_process_by_pid;
 use egui::{
@@ -271,25 +271,25 @@ impl eframe::App for KeyGuardApp {
             )
             .show(ctx, |ui| {
                 // App Title
-                let (status_col, status_soft, status_ok, status_text) = if self.scanning {
-                    (p.accent, p.accent_soft, None, "Scanning...".to_string())
+                let (status_col, status_text) = if self.scanning {
+                    (p.accent, "Scanning...".to_string())
                 } else if let Some(rep) = &self.report {
                     let t = rep.threat_count();
                     let w = rep.warning_count();
                     if t > 0 {
-                        (p.critical, p.critical_soft, Some(false), format!("{} threat{}", t, if t == 1 { "" } else { "s" }))
+                        (p.critical, format!("{} threat{}", t, if t == 1 { "" } else { "s" }))
                     } else if w > 0 {
-                        (p.medium, p.medium_soft, Some(false), format!("{} to review", w))
+                        (p.medium, format!("{} to review", w))
                     } else {
-                        (p.safe, p.safe_soft, Some(true), "Protected".to_string())
+                        (p.safe, "Protected".to_string())
                     }
                 } else {
-                    (p.text_muted, p.surface_hover, None, "Ready".to_string())
+                    (p.safe, "Ready".to_string())
                 };
 
                 ui.horizontal(|ui| {
-                    draw_shield_mark(ui, 30.0, status_col, status_soft, status_ok);
-                    ui.add_space(2.0);
+                    draw_keyguard_logo(ui, 34.0, status_col);
+                    ui.add_space(4.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.label(RichText::new("KeyGuard").size(15.5).strong().color(p.text));

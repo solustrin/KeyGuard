@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96" width="420" height="96" fill="none">
+  <g transform="translate(12, 12) scale(0.28125)">
+    <rect x="16" y="16" width="224" height="224" rx="48" fill="#18181C"/>
+    <rect x="17.5" y="17.5" width="221" height="221" rx="46.5" stroke="#2E2E36" stroke-width="4"/>
+    <rect x="34" y="27" width="188" height="184" rx="34" fill="#232328"/>
+    <rect x="35" y="28" width="186" height="182" rx="33" stroke="#35353E" stroke-width="3"/>
+    <rect x="112" y="195" width="32" height="5" rx="2.5" fill="#3E3E48"/>
+    <path
+      d="M128 54 L176 72 V118 C176 148 155.5 168.5 128 178 C100.5 168.5 80 148 80 118 V72 L128 54Z"
+      stroke="#ECECF0"
+      stroke-width="11.5"
+      stroke-linejoin="round"
+    />
+    <circle cx="128" cy="107" r="11" fill="#3EB489"/>
+    <path
+      d="M122.5 114 L133.5 114 L135.8 140.5 C136 142.8 134.2 144.8 131.8 144.8 H124.2 C121.8 144.8 120 142.8 120.2 140.5 L122.5 114Z"
+      fill="#3EB489"
+    />
+  </g>
+  <text x="104" y="55" fill="#18181B" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="33" font-weight="600" letter-spacing="-0.7">KeyGuard</text>
+  <text x="105" y="75" fill="#666670" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400">Windows Keylogger Detector</text>
+</svg>

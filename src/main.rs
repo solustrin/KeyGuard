@@ -32,9 +32,17 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    let icon_rgba = include_bytes!("../assets/icon_64.rgba").to_vec();
+    let app_icon = egui::IconData {
+        rgba: icon_rgba,
+        width: 64,
+        height: 64,
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("KeyGuard — Keylogger Detector")
+            .with_icon(std::sync::Arc::new(app_icon))
             .with_inner_size([1120.0, 740.0])
             .with_min_inner_size([860.0, 560.0]),
         ..Default::default()

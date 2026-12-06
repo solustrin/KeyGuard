@@ -1,4 +1,10 @@
-# KeyGuard
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-wordmark-light.svg" />
+    <img alt="KeyGuard — Windows Keylogger Detector" src="assets/logo-wordmark-light.svg" height="76" />
+  </picture>
+</p>
 
 **KeyGuard** is a native Windows keylogger detector written in Rust. It combines static PE/IAT analysis, memory and module inspection, Authenticode/Windows Catalog trust verification, kernel keyboard filter auditing, persistence sweeping, an active behavioral hook probe, and real-time background monitoring inside a calm, standalone desktop application.
 

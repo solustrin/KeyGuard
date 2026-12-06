@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <!-- Outer matte keycap base -->
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="#18181C"/>
+  <rect x="17.5" y="17.5" width="221" height="221" rx="46.5" stroke="#2E2E36" stroke-width="3"/>
+
+  <!-- Elevated PBT keycap top face -->
+  <rect x="34" y="27" width="188" height="184" rx="34" fill="#232328"/>
+  <rect x="35" y="28" width="186" height="182" rx="33" stroke="#35353E" stroke-width="2"/>
+
+  <!-- Subtle tactile homing ridge (like F/J keys on a mechanical keyboard) -->
+  <rect x="112" y="195" width="32" height="4.5" rx="2.25" fill="#3E3E48"/>
+
+  <!-- Minimal geometric shield outline -->
+  <path
+    d="M128 54
+       L176 72
+       V118
+       C176 148 155.5 168.5 128 178
+       C100.5 168.5 80 148 80 118
+       V72
+       L128 54Z"
+    stroke="#ECECF0"
+    stroke-width="10.5"
+    stroke-linejoin="round"
+  />
+
+  <!-- Crisp sage-emerald keyhole glyph -->
+  <circle cx="128" cy="107" r="11" fill="#3EB489"/>
+  <path
+    d="M122.5 114 L133.5 114 L135.8 140.5 C136 142.8 134.2 144.8 131.8 144.8 H124.2 C121.8 144.8 120 142.8 120.2 140.5 L122.5 114Z"
+    fill="#3EB489"
+  />
+</svg>
