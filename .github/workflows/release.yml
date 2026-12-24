@@ -1,0 +1,56 @@
+name: Release SolusVeil
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Compute SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 -Path "target\release\solusveil.exe").Hash.ToLower()
+          "$hash  solusveil.exe" | Out-File -Encoding ascii "target\release\solusveil.exe.sha256"
+          Get-Content "target\release\solusveil.exe.sha256"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "SolusVeil ${{ github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            ## SolusVeil ${{ github.ref_name }} — Minimalist Frost Rebrand & Engine Upgrade
+
+            Standalone Windows x64 executable (`solusveil.exe`) — no installer, no runtime dependencies, zero telemetry.
+
+            ### Highlights
+            - **Rebranded to SolusVeil** with a new Minimalist Frost light-first + Soft Ink Dark UI, geometric shield/V-prism icon, `0–100` Security Posture Ring, and `Ctrl+K` Quick Actions palette.
+            - **Refined Active Hook Probe:** Plain-English walkthrough, selectable Quick/Standard/Thorough modes, interactive per-round latency timeline chart, median/P95/jitter telemetry, and actionable suspect controls.
+            - **New File & Folder Scanner:** Global drag-and-drop, native file/folder pickers, quick presets (Downloads/Temp/Startup), SHA-256 + BLAKE3 hashing, and one-click VirusTotal lookup.
+            - **Hardware Keyboard/HID Inventory & Clipboard Guard:** Lists all physical & virtual keyboard interfaces via Windows Raw Input and adds one-click Clear Clipboard.
+            - **Zero-False-Positive Hardening:** Automatic EV/intermediate certificate chain retry (`CERT_E_CHAINING`), code-section-only entropy, interactive GUI app calibration, RFC 1918 / Tailscale LAN filtering, MSIX Store alias recognition, and per-DLL Trust allowlisting.
+          files: |
+            target/release/solusveil.exe
+            target/release/solusveil.exe.sha256

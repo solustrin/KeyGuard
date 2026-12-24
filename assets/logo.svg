@@ -1,33 +1,50 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
-  <!-- Outer matte keycap base -->
-  <rect x="16" y="16" width="224" height="224" rx="48" fill="#18181C"/>
-  <rect x="17.5" y="17.5" width="221" height="221" rx="46.5" stroke="#2E2E36" stroke-width="3"/>
+  <defs>
+    <linearGradient id="sv_bg" x1="20" y1="14" x2="236" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A2438"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+    <linearGradient id="sv_accent" x1="128" y1="74" x2="128" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
 
-  <!-- Elevated PBT keycap top face -->
-  <rect x="34" y="27" width="188" height="184" rx="34" fill="#232328"/>
-  <rect x="35" y="28" width="186" height="182" rx="33" stroke="#35353E" stroke-width="2"/>
+  <!-- Minimalist Frost Ink Squircle -->
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#sv_bg)"/>
+  <rect x="15.5" y="15.5" width="225" height="225" rx="52.5" stroke="#2B3A55" stroke-width="3"/>
 
-  <!-- Subtle tactile homing ridge (like F/J keys on a mechanical keyboard) -->
-  <rect x="112" y="195" width="32" height="4.5" rx="2.25" fill="#3E3E48"/>
+  <!-- Subtle Inner Frosted Bevel -->
+  <rect x="28" y="28" width="200" height="200" rx="40" stroke="#334155" stroke-opacity="0.45" stroke-width="1.5"/>
 
-  <!-- Minimal geometric shield outline -->
+  <!-- Outer Geometric Veil / Shield Frame -->
   <path
-    d="M128 54
-       L176 72
-       V118
-       C176 148 155.5 168.5 128 178
-       C100.5 168.5 80 148 80 118
-       V72
-       L128 54Z"
-    stroke="#ECECF0"
-    stroke-width="10.5"
+    d="M128 50
+       L188 78
+       L176 146
+       L128 198
+       L80 146
+       L68 78
+       Z"
+    stroke="#F8FAFC"
+    stroke-width="11"
     stroke-linejoin="round"
   />
 
-  <!-- Crisp sage-emerald keyhole glyph -->
-  <circle cx="128" cy="107" r="11" fill="#3EB489"/>
+  <!-- Inner Faceted Veil V-Chevron -->
   <path
-    d="M122.5 114 L133.5 114 L135.8 140.5 C136 142.8 134.2 144.8 131.8 144.8 H124.2 C121.8 144.8 120 142.8 120.2 140.5 L122.5 114Z"
-    fill="#3EB489"
+    d="M84 94 L128 164 L172 94"
+    stroke="#94A3B8"
+    stroke-opacity="0.55"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
   />
+
+  <!-- Electric Indigo Core Diamond -->
+  <path
+    d="M128 84 L152 114 L128 148 L104 114 Z"
+    fill="url(#sv_accent)"
+  />
+  <circle cx="128" cy="114" r="7" fill="#F8FAFC"/>
 </svg>

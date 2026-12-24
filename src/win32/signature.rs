@@ -36,6 +36,9 @@ const TRUST_E_EXPLICIT_DISTRUST: i32 = 0x800B0111u32 as i32;
 const TRUST_E_SUBJECT_NOT_TRUSTED: i32 = 0x800B0004u32 as i32;
 const CRYPT_E_SECURITY_SETTINGS: i32 = 0x80092026u32 as i32;
 const TRUST_E_BAD_DIGEST: i32 = 0x80096010u32 as i32;
+const CERT_E_UNTRUSTEDROOT: i32 = 0x800B0109u32 as i32;
+const CERT_E_CHAINING: i32 = 0x800B010Au32 as i32;
+const CERT_E_REVOKED: i32 = 0x800B010Cu32 as i32;
 
 /// DRIVER_ACTION_VERIFY ({F750E6C3-38EE-11D1-85E5-00C04FC295EE}) — required subsystem GUID
 /// for querying Windows 10/11 system catalog databases (CatRoot).
@@ -102,8 +105,13 @@ fn verify_file_signature_uncached(path: &str) -> SignatureStatus {
 
     let wide_path = to_wide(path);
 
-    // 1. Check embedded Authenticode signature via WinVerifyTrust
-    let embedded_status = verify_embedded_wintrust(&wide_path);
+    // 1. Check embedded Authenticode signature via WinVerifyTrust (fast cache-only first)
+    let mut embedded_status = verify_embedded_wintrust(&wide_path, true);
+    if embedded_status == CERT_E_CHAINING || embedded_status == CERT_E_UNTRUSTEDROOT {
+        // Retry once allowing Windows to fetch missing intermediate/root CA certs via AIA/Root Auto-Update
+        // (fixes false positives on validly signed EV certs whose intermediate isn't in local cache yet).
+        embedded_status = verify_embedded_wintrust(&wide_path, false);
+    }
     if embedded_status == 0 {
         let publisher = extract_signer_name(&wide_path).unwrap_or_default();
         return classify_publisher(&publisher);
@@ -124,13 +132,16 @@ fn verify_file_signature_uncached(path: &str) -> SignatureStatus {
         };
     }
 
-    // 3. Signature exists but is invalid, revoked, untrusted, or tampered
+    // 3. Distinguish missing CA chain / expired cert / transient WinTrust codes (file hash intact!)
+    //    from actual cryptographic tampering or explicit distrust so valid EV/open-source/offline
+    //    binaries can never trigger a false "Tampered Signature" threat.
     let reason = match embedded_status {
         TRUST_E_BAD_DIGEST => "File hash mismatch (binary may be tampered/patched)".to_string(),
         TRUST_E_EXPLICIT_DISTRUST => "Certificate explicitly distrusted".to_string(),
+        CERT_E_REVOKED => "Signer certificate has been revoked".to_string(),
         TRUST_E_SUBJECT_NOT_TRUSTED => "Untrusted signer certificate".to_string(),
         CRYPT_E_SECURITY_SETTINGS => "Blocked by Windows security policy".to_string(),
-        code => format!("WinVerifyTrust failed (0x{:08X})", code as u32),
+        _ => return SignatureStatus::Unknown,
     };
     SignatureStatus::InvalidOrTampered { reason }
 }
@@ -151,7 +162,7 @@ fn classify_publisher(publisher: &str) -> SignatureStatus {
     }
 }
 
-fn verify_embedded_wintrust(wide_path: &[u16]) -> i32 {
+fn verify_embedded_wintrust(wide_path: &[u16], cache_only: bool) -> i32 {
     unsafe {
         let mut file_info: WINTRUST_FILE_INFO = std::mem::zeroed();
         file_info.cbStruct = std::mem::size_of::<WINTRUST_FILE_INFO>() as u32;
@@ -166,7 +177,11 @@ fn verify_embedded_wintrust(wide_path: &[u16]) -> i32 {
             pFile: &mut file_info,
         };
         data.dwStateAction = WTD_STATEACTION_VERIFY;
-        data.dwProvFlags = WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL;
+        data.dwProvFlags = if cache_only {
+            WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL
+        } else {
+            WTD_REVOCATION_CHECK_NONE
+        };
 
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         let status = WinVerifyTrust(
@@ -276,30 +291,10 @@ fn try_catalog_with_alg(
                 wtc.pbCalculatedFileHash = hash_buf.as_mut_ptr();
                 wtc.cbCalculatedFileHash = hash_len;
 
-                let mut data: WINTRUST_DATA = std::mem::zeroed();
-                data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
-                data.dwUIChoice = WTD_UI_NONE;
-                data.fdwRevocationChecks = WTD_REVOKE_NONE;
-                data.dwUnionChoice = WTD_CHOICE_CATALOG;
-                data.Anonymous = WINTRUST_DATA_0 {
-                    pCatalog: &mut wtc,
-                };
-                data.dwStateAction = WTD_STATEACTION_VERIFY;
-                data.dwProvFlags = WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL;
-
-                let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-                let status = WinVerifyTrust(
-                    INVALID_HANDLE_VALUE,
-                    &mut action,
-                    &mut data as *mut _ as *mut _,
-                );
-
-                data.dwStateAction = WTD_STATEACTION_CLOSE;
-                let _ = WinVerifyTrust(
-                    INVALID_HANDLE_VALUE,
-                    &mut action,
-                    &mut data as *mut _ as *mut _,
-                );
+                let mut status = verify_catalog_wintrust(&mut wtc, true);
+                if status == CERT_E_CHAINING || status == CERT_E_UNTRUSTEDROOT {
+                    status = verify_catalog_wintrust(&mut wtc, false);
+                }
 
                 if status == 0 {
                     let publisher = extract_signer_name(&cat_info.wszCatalogFile)
@@ -315,6 +310,38 @@ fn try_catalog_with_alg(
         }
         CryptCATAdminReleaseContext(cat_admin, 0);
         verified_status
+    }
+}
+
+unsafe fn verify_catalog_wintrust(wtc: &mut WINTRUST_CATALOG_INFO, cache_only: bool) -> i32 {
+    unsafe {
+        let mut data: WINTRUST_DATA = std::mem::zeroed();
+        data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
+        data.dwUIChoice = WTD_UI_NONE;
+        data.fdwRevocationChecks = WTD_REVOKE_NONE;
+        data.dwUnionChoice = WTD_CHOICE_CATALOG;
+        data.Anonymous = WINTRUST_DATA_0 { pCatalog: wtc };
+        data.dwStateAction = WTD_STATEACTION_VERIFY;
+        data.dwProvFlags = if cache_only {
+            WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL
+        } else {
+            WTD_REVOCATION_CHECK_NONE
+        };
+
+        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        let status = WinVerifyTrust(
+            INVALID_HANDLE_VALUE,
+            &mut action,
+            &mut data as *mut _ as *mut _,
+        );
+
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        let _ = WinVerifyTrust(
+            INVALID_HANDLE_VALUE,
+            &mut action,
+            &mut data as *mut _ as *mut _,
+        );
+        status
     }
 }
 
@@ -405,5 +432,23 @@ fn extract_signer_name(wide_path: &[u16]) -> Option<String> {
         CertCloseStore(store, 0);
         CryptMsgClose(msg);
         publisher
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_binaries_verify_as_microsoft_signed_never_tampered() {
+        let notepad = "C:\\Windows\\System32\\notepad.exe";
+        if Path::new(notepad).is_file() {
+            let sig = verify_file_signature(notepad);
+            assert!(
+                sig.is_microsoft(),
+                "Expected notepad.exe to verify as MicrosoftSigned, got {:?}",
+                sig
+            );
+        }
     }
 }

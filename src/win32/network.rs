@@ -43,21 +43,35 @@ fn classify_port(port: u16, is_external: bool) -> Option<String> {
         25 | 465 | 587 | 2525 => Some("SMTP Mail Exfiltration Port".to_string()),
         21 => Some("FTP Exfiltration Port".to_string()),
         6660..=6669 | 6697 => Some("IRC C2 Port".to_string()),
-        4444 | 1337 | 31337 | 5555 | 8888 | 9001 | 9050 => Some("Common RAT/C2 Port".to_string()),
+        4444 | 1337 | 31337 | 9001 | 9050 => Some("Common RAT/C2 Port".to_string()),
         _ => None,
     }
 }
 
-fn is_external_v4(ip: Ipv4Addr) -> bool {
-    !ip.is_unspecified()
-        && !ip.is_loopback()
-        && !ip.is_link_local()
-        && !ip.is_broadcast()
-        && !ip.is_multicast()
+pub fn is_private_or_lan_v4(ip: Ipv4Addr) -> bool {
+    let oct = ip.octets();
+    ip.is_private()
+        || ip.is_link_local()
+        // RFC 6598 Shared Address Space / Tailscale / CGNAT (100.64.0.0/10)
+        || (oct[0] == 100 && (64..=127).contains(&oct[1]))
 }
 
-fn is_external_v6(ip: Ipv6Addr) -> bool {
-    !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast()
+pub fn is_external_v4(ip: Ipv4Addr) -> bool {
+    !ip.is_unspecified()
+        && !ip.is_loopback()
+        && !ip.is_broadcast()
+        && !ip.is_multicast()
+        && !is_private_or_lan_v4(ip)
+}
+
+pub fn is_private_or_lan_v6(ip: Ipv6Addr) -> bool {
+    let seg0 = ip.segments()[0];
+    // Unique Local (fc00::/7) or Link-Local (fe80::/10)
+    (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+}
+
+pub fn is_external_v6(ip: Ipv6Addr) -> bool {
+    !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast() && !is_private_or_lan_v6(ip)
 }
 
 fn ntohs_u32(val: u32) -> u16 {
@@ -102,6 +116,7 @@ fn collect_tcp_v4(map: &mut HashMap<u32, Vec<NetworkConnection>>) {
             let remote_ip = Ipv4Addr::from(row.dwRemoteAddr.to_ne_bytes());
             let remote_port = ntohs_u32(row.dwRemotePort);
             let state = tcp_state_label(row.dwState);
+            let is_lan = state != "LISTEN" && is_private_or_lan_v4(remote_ip) && remote_port != 0;
             let is_external = state != "LISTEN" && is_external_v4(remote_ip) && remote_port != 0;
 
             map.entry(row.dwOwningPid).or_default().push(NetworkConnection {
@@ -112,6 +127,7 @@ fn collect_tcp_v4(map: &mut HashMap<u32, Vec<NetworkConnection>>) {
                 remote_port,
                 state: state.to_string(),
                 is_external,
+                is_lan,
                 suspicious_port_label: classify_port(remote_port, is_external),
             });
         }
@@ -156,6 +172,7 @@ fn collect_tcp_v6(map: &mut HashMap<u32, Vec<NetworkConnection>>) {
             let remote_ip = Ipv6Addr::from(row.ucRemoteAddr);
             let remote_port = ntohs_u32(row.dwRemotePort);
             let state = tcp_state_label(row.dwState);
+            let is_lan = state != "LISTEN" && is_private_or_lan_v6(remote_ip) && remote_port != 0;
             let is_external = state != "LISTEN" && is_external_v6(remote_ip) && remote_port != 0;
 
             map.entry(row.dwOwningPid).or_default().push(NetworkConnection {
@@ -166,6 +183,7 @@ fn collect_tcp_v6(map: &mut HashMap<u32, Vec<NetworkConnection>>) {
                 remote_port,
                 state: state.to_string(),
                 is_external,
+                is_lan,
                 suspicious_port_label: classify_port(remote_port, is_external),
             });
         }
@@ -215,6 +233,7 @@ fn collect_udp_v4(map: &mut HashMap<u32, Vec<NetworkConnection>>) {
                 remote_port: 0,
                 state: "BOUND".to_string(),
                 is_external: false,
+                is_lan: false,
                 suspicious_port_label: None,
             });
         }
@@ -264,8 +283,31 @@ fn collect_udp_v6(map: &mut HashMap<u32, Vec<NetworkConnection>>) {
                 remote_port: 0,
                 state: "BOUND".to_string(),
                 is_external: false,
+                is_lan: false,
                 suspicious_port_label: None,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lan_and_tailscale_ips_are_not_flagged_as_external_internet() {
+        let lan1 = Ipv4Addr::new(192, 168, 1, 50);
+        let lan2 = Ipv4Addr::new(10, 0, 0, 12);
+        let tailscale = Ipv4Addr::new(100, 82, 14, 9);
+        let public = Ipv4Addr::new(1, 1, 1, 1);
+
+        assert!(is_private_or_lan_v4(lan1));
+        assert!(!is_external_v4(lan1));
+        assert!(!is_external_v4(lan2));
+        assert!(is_private_or_lan_v4(tailscale));
+        assert!(!is_external_v4(tailscale));
+        assert!(is_external_v4(public));
+        assert!(classify_port(4444, false).is_none());
+        assert!(classify_port(4444, true).is_some());
     }
 }

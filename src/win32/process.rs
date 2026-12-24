@@ -3,7 +3,9 @@ use crate::win32::from_wide_slice;
 use std::collections::{HashMap, HashSet};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT};
-use windows_sys::Win32::System::DataExchange::{GetClipboardOwner, GetOpenClipboardWindow};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardOwner, GetOpenClipboardWindow, OpenClipboard,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
@@ -455,6 +457,25 @@ pub fn inspect_clipboard(pid_lookup: &HashMap<u32, (String, String)>) -> Clipboa
     }
 }
 
+/// Safely empties the Windows clipboard to remove any copied passwords or sensitive data.
+pub fn clear_clipboard() -> Result<(), String> {
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err(
+                "Could not open the Windows clipboard (another app may be holding it open)."
+                    .to_string(),
+            );
+        }
+        let ok = EmptyClipboard();
+        CloseClipboard();
+        if ok == 0 {
+            Err("Failed to clear the Windows clipboard.".to_string())
+        } else {
+            Ok(())
+        }
+    }
+}
+
 pub fn terminate_process_by_pid(pid: u32) -> Result<(), String> {
     if pid <= 4 || pid == std::process::id() {
         return Err("Refusing to terminate system or self process.".to_string());
@@ -463,7 +484,7 @@ pub fn terminate_process_by_pid(pid: u32) -> Result<(), String> {
         let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
         if handle.is_null() {
             return Err(format!(
-                "Unable to open PID {} for termination (try running KeyGuard as Administrator).",
+                "Unable to open PID {} for termination (try running SolusVeil as Administrator).",
                 pid
             ));
         }

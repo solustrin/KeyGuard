@@ -10,7 +10,7 @@ use crate::actions::load_allowlist;
 use crate::detector::engine::{run_full_scan, scan_single_file};
 use crate::detector::hook_probe::run_active_hook_probe;
 use crate::models::RiskLevel;
-use crate::ui::app::KeyGuardApp;
+use crate::ui::app::SolusVeilApp;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -41,17 +41,17 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("KeyGuard — Keylogger Detector")
+            .with_title("SolusVeil — Input Privacy & Keylogger Inspector")
             .with_icon(std::sync::Arc::new(app_icon))
-            .with_inner_size([1120.0, 740.0])
-            .with_min_inner_size([860.0, 560.0]),
+            .with_inner_size([1160.0, 760.0])
+            .with_min_inner_size([880.0, 580.0]),
         ..Default::default()
     };
 
     eframe::run_native(
-        "KeyGuard",
+        "SolusVeil",
         options,
-        Box::new(|cc| Ok(Box::new(KeyGuardApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(SolusVeilApp::new(cc)))),
     )
 }
 
@@ -60,14 +60,15 @@ fn run_cli_mode(args: &[String]) {
     let deep = args.iter().any(|a| a == "--deep");
     let report = run_full_scan(deep, &allowlist, |_| {});
 
-    println!("=== KeyGuard Scan Summary ({}) ===", report.timestamp);
+    println!("=== SolusVeil Scan Summary ({}) ===", report.timestamp);
     println!(
-        "Duration: {} ms | Admin: {} | Processes: {} | Modules: {} | Drivers: {} | Persistence: {}",
+        "Duration: {} ms | Admin: {} | Processes: {} | Modules: {} | Drivers: {} | Input Devices: {} | Persistence: {}",
         report.duration_ms,
         report.is_admin,
         report.total_processes_scanned,
         report.total_modules_scanned,
         report.total_drivers_scanned,
+        report.input_devices.len(),
         report.total_persistence_scanned
     );
     println!(
@@ -111,13 +112,18 @@ fn run_cli_mode(args: &[String]) {
     if args.iter().any(|a| a == "--probe") {
         let hp = run_active_hook_probe(&allowlist);
         println!(
-            "=== Active Hook Probe: {} (avg {:.0}us, p95 {:.0}us, max {:.0}us, suspects {}) ===",
+            "=== Active Hook Probe [{}]: {} (median {:.0}us, avg {:.0}us, p95 {:.0}us, max {:.0}us, suspects {}) ===",
+            hp.mode_label,
             hp.risk_level.label(),
+            hp.median_latency_us,
             hp.avg_latency_us,
             hp.p95_latency_us,
             hp.max_latency_us,
             hp.suspects.len()
         );
-        println!("  {}", hp.verdict);
+        println!("  Verdict: {}", hp.verdict);
+        for line in &hp.what_happened {
+            println!("  - {}", line);
+        }
     }
 }

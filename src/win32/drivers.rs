@@ -66,17 +66,27 @@ pub fn audit_kernel_drivers() -> (Vec<DriverFinding>, usize) {
             SignatureStatus::MicrosoftSigned { .. } => {}
         }
 
-        if !in_system_drivers && !sig.is_microsoft() {
+        if !in_system_drivers && !sig.is_valid() {
             score += 20;
-            reasons.push("Loaded from non-standard driver directory".to_string());
+            reasons.push("Unsigned driver loaded from non-standard directory".to_string());
         }
 
         let name_lower = name.to_ascii_lowercase();
         if (name_lower.contains("kbd") || name_lower.contains("keylog") || name_lower.contains("hook"))
             && !sig.is_microsoft()
         {
-            score += 25;
-            reasons.push("Non-Microsoft keyboard/hook-related kernel driver".to_string());
+            if sig.is_valid() {
+                score = score.max(16);
+                reasons.push("Signed third-party keyboard/input driver (informational)".to_string());
+            } else {
+                score += 25;
+                reasons.push("Unsigned keyboard/hook-related kernel driver".to_string());
+            }
+        }
+
+        // Validly signed third-party drivers (not attached to Keyboard UpperFilters) should stay Low
+        if sig.is_valid() && !sig.is_microsoft() && score > 24 {
+            score = 24;
         }
 
         let risk_level = RiskLevel::from_score(score);

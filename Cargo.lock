@@ -998,22 +998,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "keyguard"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "blake3",
- "eframe",
- "egui",
- "object",
- "parking_lot",
- "serde",
- "toml",
- "walkdir",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1909,6 +1893,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "solusveil"
+version = "0.2.0"
+dependencies = [
+ "aho-corasick",
+ "blake3",
+ "eframe",
+ "egui",
+ "object",
+ "parking_lot",
+ "serde",
+ "toml",
+ "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

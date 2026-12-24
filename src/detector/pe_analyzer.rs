@@ -22,6 +22,7 @@ struct FileCacheKey {
 pub struct CachedFileAnalysis {
     pub blake3_hash: String,
     pub pe_summary: PeAnalysisSummary,
+    pub strings_scanned: bool,
 }
 
 static PE_CACHE: LazyLock<RwLock<HashMap<FileCacheKey, CachedFileAnalysis>>> =
@@ -50,10 +51,6 @@ static PATTERNS: LazyLock<PatternBank> = LazyLock::new(|| {
         ("keyboard.hook", "Python: keyboard.hook"),
         ("pyhook", "Python: pyHook"),
         ("pywinhook", "Python: pyWinhook"),
-        ("hookmanager", "HookManager"),
-        ("globalkeyboardhook", "GlobalKeyboardHook"),
-        ("onkeyboardevent", "OnKeyboardEvent"),
-        ("keylogger", "Keyword: keylogger"),
         ("keystrokes.txt", "Keyword: keystrokes.txt"),
         ("keylog.txt", "Keyword: keylog.txt"),
         ("keylog.log", "Keyword: keylog.log"),
@@ -102,6 +99,7 @@ pub fn analyze_binary_file(path: &str, scan_strings: bool) -> CachedFileAnalysis
         return CachedFileAnalysis {
             blake3_hash: String::new(),
             pe_summary: PeAnalysisSummary::default(),
+            strings_scanned: scan_strings,
         };
     }
 
@@ -111,6 +109,7 @@ pub fn analyze_binary_file(path: &str, scan_strings: bool) -> CachedFileAnalysis
             return CachedFileAnalysis {
                 blake3_hash: String::new(),
                 pe_summary: PeAnalysisSummary::default(),
+                strings_scanned: scan_strings,
             };
         }
     };
@@ -129,7 +128,7 @@ pub fn analyze_binary_file(path: &str, scan_strings: bool) -> CachedFileAnalysis
     };
 
     if let Some(cached) = PE_CACHE.read().get(&key) {
-        if !scan_strings || !cached.pe_summary.matched_signatures.is_empty() || meta.len() == 0 {
+        if !scan_strings || cached.strings_scanned || meta.len() == 0 {
             return cached.clone();
         }
     }
@@ -140,6 +139,7 @@ pub fn analyze_binary_file(path: &str, scan_strings: bool) -> CachedFileAnalysis
             return CachedFileAnalysis {
                 blake3_hash: String::new(),
                 pe_summary: PeAnalysisSummary::default(),
+                strings_scanned: scan_strings,
             };
         }
     };
@@ -162,6 +162,7 @@ pub fn analyze_binary_file(path: &str, scan_strings: bool) -> CachedFileAnalysis
     let result = CachedFileAnalysis {
         blake3_hash,
         pe_summary: summary,
+        strings_scanned: scan_strings,
     };
     PE_CACHE.write().insert(key, result.clone());
     result
@@ -294,19 +295,30 @@ fn inspect_pe_generic<'data, H>(
     ];
 
     for section in pe.sections() {
-        if let Ok(name) = section.name() {
-            let lower = name.trim_matches('\0').to_ascii_lowercase();
-            for packer in known_packers {
-                if lower == packer || lower.starts_with(packer) {
-                    push_unique(&mut summary.packer_names, name.trim_matches('\0').to_string());
-                }
+        let sec_name = section
+            .name()
+            .map(|n| n.trim_matches('\0').to_ascii_lowercase())
+            .unwrap_or_default();
+
+        for packer in known_packers {
+            if sec_name == packer || sec_name.starts_with(packer) {
+                push_unique(&mut summary.packer_names, sec_name.clone());
             }
         }
-        if let Ok(data) = section.data() {
-            if data.len() >= 1024 {
-                let ent = shannon_entropy(data);
-                if ent > summary.max_section_entropy {
-                    summary.max_section_entropy = ent;
+
+        // Skip resource/relocation/debug sections when measuring packing entropy so legitimate apps
+        // with embedded PNG icons, fonts, or compressed assets do not trigger false "High Entropy" alerts.
+        let is_non_code_asset_section = matches!(
+            sec_name.as_str(),
+            ".rsrc" | ".reloc" | ".pdata" | ".xdata" | ".debug" | ".tls" | ".idata" | ".edata"
+        );
+        if !is_non_code_asset_section {
+            if let Ok(data) = section.data() {
+                if data.len() >= 4096 {
+                    let ent = shannon_entropy(data);
+                    if ent > summary.max_section_entropy {
+                        summary.max_section_entropy = ent;
+                    }
                 }
             }
         }
@@ -358,19 +370,24 @@ fn classify_imported_api(api: &str, summary: &mut PeAnalysisSummary) {
 }
 
 fn scan_binary_strings(bytes: &[u8], summary: &mut PeAnalysisSummary) {
-    // Helper: avoid double-counting API names that are already legitimately in the PE's IAT.
-    // Plain API strings in a PE binary only indicate dynamic GetProcAddress evasion when NOT in the IAT.
+    // Plain API name strings in a PE binary only indicate dynamic GetProcAddress evasion when:
+    // (1) the API is NOT already in the standard IAT, AND
+    // (2) the binary actually imports dynamic resolution APIs (GetProcAddress/LoadLibrary).
+    let has_dyn_resolve = !summary.dynamic_resolve_apis.is_empty();
     let should_record = |label: &str, s: &PeAnalysisSummary| -> bool {
         match label {
-            "String: SetWindowsHookEx" => s.hook_apis.is_empty(),
+            "String: SetWindowsHookEx" => has_dyn_resolve && s.hook_apis.is_empty(),
             "String: GetAsyncKeyState"
             | "String: GetKeyboardState"
-            | "String: ToUnicodeEx" => s.polling_apis.is_empty(),
+            | "String: ToUnicodeEx" => has_dyn_resolve && s.polling_apis.is_empty(),
             "String: RegisterRawInputDevices" | "String: GetRawInputData" => {
-                s.raw_input_apis.is_empty()
+                has_dyn_resolve && s.raw_input_apis.is_empty()
             }
             "String: AddClipboardFormatListener" | "String: SetClipboardViewer" => {
-                s.clipboard_apis.is_empty()
+                has_dyn_resolve && s.clipboard_apis.is_empty()
+            }
+            "String: WH_KEYBOARD_LL" | "String: LowLevelKeyboardProc" => {
+                has_dyn_resolve || !s.hook_apis.is_empty()
             }
             _ => true,
         }

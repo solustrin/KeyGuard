@@ -82,15 +82,15 @@ pub fn collect_persistence_items() -> Vec<RawPersistenceItem> {
         }
     }
 
-    // 3. AppInit_DLLs (global DLL injection into every user32.dll process!)
+    // 3. AppInit_DLLs (global DLL injection into every user32.dll process — only active when LoadAppInit_DLLs == 1)
     for subkey in [
         "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows",
         "SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows",
     ] {
         if let Some(raw_dlls) = read_reg_string(HKEY_LOCAL_MACHINE, subkey, "AppInit_DLLs") {
             let trimmed = raw_dlls.trim();
-            if !trimmed.is_empty() {
-                let load_flag = read_reg_dword(HKEY_LOCAL_MACHINE, subkey, "LoadAppInit_DLLs").unwrap_or(0);
+            let load_flag = read_reg_dword(HKEY_LOCAL_MACHINE, subkey, "LoadAppInit_DLLs").unwrap_or(0);
+            if !trimmed.is_empty() && load_flag != 0 {
                 for dll in trimmed.split(|c| c == ',' || c == ' ').filter(|s| !s.trim().is_empty()) {
                     let target = normalize_windows_path(dll);
                     items.push(RawPersistenceItem {

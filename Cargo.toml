@@ -1,8 +1,8 @@
 [package]
-name = "keyguard"
-version = "0.1.0"
+name = "solusveil"
+version = "0.2.0"
 edition = "2024"
-description = "Defense-in-depth Windows keylogger detector with a clean native UI"
+description = "SolusVeil — Minimalist Windows input privacy & keylogger inspector"
 
 [dependencies]
 eframe = { version = "0.33.3", default-features = false, features = ["glow", "default_fonts"] }
@@ -31,6 +31,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
 ] }

@@ -1,3 +1,4 @@
+pub mod devices;
 pub mod drivers;
 pub mod network;
 pub mod persistence;
@@ -13,6 +14,8 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 pub fn to_wide(s: &str) -> Vec<u16> {
     std::ffi::OsStr::new(s)
@@ -83,6 +86,14 @@ pub fn normalize_windows_path(raw: &str) -> String {
     // Expand common environment variables like %APPDATA%, %LOCALAPPDATA%, %SystemRoot%, %ProgramFiles%
     if s.contains('%') {
         s = expand_env_vars(&s);
+    }
+
+    // Resolve bare Windows system command names (e.g. "sc.exe", "cmd.exe" in Scheduled Tasks)
+    if !s.contains('\\') && !s.contains('/') && s.to_ascii_lowercase().ends_with(".exe") {
+        let sys_candidate = format!("{}\\System32\\{}", win_dir.trim_end_matches('\\'), s);
+        if Path::new(&sys_candidate).is_file() {
+            s = sys_candidate;
+        }
     }
 
     s
@@ -183,4 +194,50 @@ pub fn is_windows_system_dir(path: &str) -> bool {
         || p.starts_with("c:\\windows\\winsxs\\")
         || p.starts_with("c:\\windows\\explorer.exe")
         || p.starts_with("c:\\windows\\systemapps\\")
+        || p.starts_with("c:\\windows\\shellcomponents\\")
+        || p.starts_with("c:\\windows\\shellexperiences\\")
+}
+
+/// Relaunches the current SolusVeil executable with a Windows UAC elevation prompt.
+pub fn relaunch_as_admin() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Could not locate executable: {}", e))?;
+    let exe_str = exe.to_string_lossy();
+    let verb = to_wide("runas");
+    let file = to_wide(&exe_str);
+    unsafe {
+        let res = ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        ) as isize;
+        if res <= 32 {
+            Err("Elevation was cancelled or blocked by Windows.".to_string())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Opens a URL in the user's default browser via Windows ShellExecuteW.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let verb = to_wide("open");
+    let target = to_wide(url);
+    unsafe {
+        let res = ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        ) as isize;
+        if res <= 32 {
+            Err("Failed to launch default browser.".to_string())
+        } else {
+            Ok(())
+        }
+    }
 }

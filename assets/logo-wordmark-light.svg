@@ -1,22 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96" width="420" height="96" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 96" width="470" height="96" fill="none">
+  <defs>
+    <linearGradient id="sv_bg_l" x1="20" y1="14" x2="236" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A2438"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+    <linearGradient id="sv_acc_l" x1="128" y1="74" x2="128" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
   <g transform="translate(12, 12) scale(0.28125)">
-    <rect x="16" y="16" width="224" height="224" rx="48" fill="#18181C"/>
-    <rect x="17.5" y="17.5" width="221" height="221" rx="46.5" stroke="#2E2E36" stroke-width="4"/>
-    <rect x="34" y="27" width="188" height="184" rx="34" fill="#232328"/>
-    <rect x="35" y="28" width="186" height="182" rx="33" stroke="#35353E" stroke-width="3"/>
-    <rect x="112" y="195" width="32" height="5" rx="2.5" fill="#3E3E48"/>
-    <path
-      d="M128 54 L176 72 V118 C176 148 155.5 168.5 128 178 C100.5 168.5 80 148 80 118 V72 L128 54Z"
-      stroke="#ECECF0"
-      stroke-width="11.5"
-      stroke-linejoin="round"
-    />
-    <circle cx="128" cy="107" r="11" fill="#3EB489"/>
-    <path
-      d="M122.5 114 L133.5 114 L135.8 140.5 C136 142.8 134.2 144.8 131.8 144.8 H124.2 C121.8 144.8 120 142.8 120.2 140.5 L122.5 114Z"
-      fill="#3EB489"
-    />
+    <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#sv_bg_l)"/>
+    <rect x="15.5" y="15.5" width="225" height="225" rx="52.5" stroke="#2B3A55" stroke-width="4"/>
+    <path d="M128 50 L188 78 L176 146 L128 198 L80 146 L68 78 Z" stroke="#F8FAFC" stroke-width="12" stroke-linejoin="round"/>
+    <path d="M84 94 L128 164 L172 94" stroke="#94A3B8" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M128 84 L152 114 L128 148 L104 114 Z" fill="url(#sv_acc_l)"/>
+    <circle cx="128" cy="114" r="7" fill="#F8FAFC"/>
   </g>
-  <text x="104" y="55" fill="#18181B" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="33" font-weight="600" letter-spacing="-0.7">KeyGuard</text>
-  <text x="105" y="75" fill="#666670" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400">Windows Keylogger Detector</text>
+  <text x="104" y="54" fill="#0F172A" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="33" font-weight="600" letter-spacing="-0.8">SolusVeil</text>
+  <text x="105" y="75" fill="#475569" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13.2" font-weight="400">Windows Input Privacy &amp; Keylogger Inspector</text>
 </svg>
